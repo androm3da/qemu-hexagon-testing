@@ -9,6 +9,7 @@
 #   make run                    # build everything and run it
 #   make run PLATFORMS="h2"     # build and run some platforms
 #   make run ARGS="--repeat 5"  # pass options to scripts/bench.py
+#   make plot                   # graph the newest results (needs matplotlib)
 #   make linux LINUX_SRC=~/src/linux
 
 SDK        ?= /opt/Hexagon_SDK/6.7.0.0
@@ -92,7 +93,10 @@ linux: $(H2_INSTALL)/bin/booter
 run: all
 	scripts/bench.py --sdk $(SDK) $(addprefix --platform ,$(PLATFORMS)) $(ARGS)
 
+plot:
+	scripts/plot.py
+
 clean:
 	rm -rf $(BUILD) output
 
-.PHONY: all standalone qurt h2 linux run clean
+.PHONY: all standalone qurt h2 linux run plot clean

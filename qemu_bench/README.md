@@ -83,6 +83,12 @@ success), `timeout`, `error`, `unsupported` (no suitable QEMU machine) or
 `not-built`.  `sim_over_qemu` is given only when both passed.  A failing case
 does not stop the run, and `bench.py` then exits with status 1.
 
+## Graph
+
+`make plot` graphs the newest results file, and `scripts/plot.py FILE` any
+other.  It writes a PNG and an SVG beside the JSON file, with the host time of
+each case on both simulators.  It needs matplotlib.
+
 ## Reading the numbers
 
 * The time is that of the whole simulator process: start-up, loading, boot and
