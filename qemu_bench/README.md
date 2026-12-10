@@ -65,7 +65,7 @@ case, so an interrupted run keeps what finished.
   "schema": 1,
   "started": "...",
   "host": {"system": "...", "cpus": 0, "load_average_at_start": [...],
-           "cpu": {"model": "...", "uarch": "...", "family": "...", ...}},
+           "cpu": {"model": "...", "uarch": "...", "uarch_source": "...", ...}},
   "hexagon_sim": {...}, "qemu": {...},
   "repeat": 1, "scale": 1.0,
   "results": [
@@ -91,6 +91,11 @@ does not stop the run, and `bench.py` then exits with status 1.
 `make plot` graphs the newest results file, and `scripts/plot.py FILE` any
 other.  It writes a PNG and an SVG beside the JSON file, with the host time of
 each case on both simulators.  It needs matplotlib.
+
+`host.cpu.uarch` is the name the host's `clang` or `gcc` gives the CPU for
+`-march=native` (`-mcpu=native` off x86), such as `skylake-avx512`.  A compiler
+older than the CPU may name an earlier core.  With no host compiler it is the
+Linux kernel's name, which only Intel hosts have.
 
 ## Reading the numbers
 

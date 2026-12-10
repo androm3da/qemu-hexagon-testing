@@ -301,6 +301,32 @@ def version(binary):
     return text.splitlines()[0] if text else None
 
 
+def compiler_cpu():
+    """The host CPU as a C compiler names it for native code, and that
+    compiler's version, or (None, None)."""
+    x86 = host_platform.machine() in ("x86_64", "i686")
+    option = "-march" if x86 else "-mcpu"
+    for name in ("clang", "gcc", "cc"):
+        compiler = shutil.which(name)
+        if not compiler:
+            continue
+        try:
+            run = subprocess.run(
+                [compiler, f"{option}=native", "-###", "-E", "-x", "c",
+                 os.devnull], text=True, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        # clang prints "-target-cpu" "NAME"; gcc gives its cc1 -march=NAME
+        # or -mcpu=NAME+features.
+        found = re.search(r'"-target-cpu" "([^"]+)"', run.stderr) or \
+            re.search(rf'\bcc1\b.*?\s"?{option}=([^\s"+]+)', run.stderr)
+        # Skip answers that do not identify the host.
+        if run.returncode == 0 and found and \
+           not re.match(r"generic|native|hexagon|x86-64$", found[1]):
+            return found[1], version(compiler)
+    return None, None
+
+
 def host_cpu():
     """The host CPU: model name, microarchitecture and identification."""
     try:
@@ -310,13 +336,18 @@ def host_cpu():
     except (OSError, subprocess.TimeoutExpired):
         out = ""
     fields = dict(re.findall(r"^\s*([^:\n]+):[ \t]*(.*)$", out, re.M))
-    # The kernel's name for the core, which it has for Intel hosts (two for a
-    # hybrid CPU).  Elsewhere, see the model name, family and model number.
-    names = Path("/sys/bus/event_source/devices").glob("cpu*/caps/pmu_name")
-    uarch = ", ".join(sorted({name.read_text().strip() for name in names}))
+    uarch, source = compiler_cpu()
+    if not uarch:
+        # The kernel's name for the core, which it has for Intel hosts (two
+        # for a hybrid CPU).
+        names = Path("/sys/bus/event_source/devices").glob(
+            "cpu*/caps/pmu_name")
+        uarch = ", ".join(sorted({n.read_text().strip() for n in names}))
+        source = "kernel pmu_name" if uarch else None
     return {
         "model": fields.get("Model name"),
         "uarch": uarch or None,
+        "uarch_source": source,
         "arch": host_platform.machine(),
         "vendor": fields.get("Vendor ID"),
         "family": fields.get("CPU family"),
