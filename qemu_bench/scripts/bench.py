@@ -41,18 +41,21 @@ MACHINES = {
     "linux": (H2_MACHINE,),
 }
 
-# Iteration counts: enough that the work outweighs simulator start-up, while
-# one run on hexagon-sim stays within about half a minute.
+# Iteration counts: each kernel runs its one-time work (start-up, a scalar
+# reference result, verification) once, then the HVX or HMX operation N times.
+# These N make the one-time work a small part (about 10% at most) of every run,
+# so the time ratio is that of the kernel.  Runs take 5 s to 4 minutes.
 STANDALONE_CASES = {
-    "bench_avgpool_i8": 1000, "bench_avgpool_fp16": 100,
-    "bench_avgpool_fp32": 1000,
-    "bench_conv_i8": 1000, "bench_conv_fp16": 5000, "bench_conv_fp32": 5000,
-    "bench_matmul_i8": 100, "bench_matmul_fp16": 1, "bench_matmul_fp32": 1,
-    "bench_matmul_hmx_i8": 10000, "bench_matmul_hmx_fp16": 5000,
-    "bench_relu_i8": 20000, "bench_relu_fp16": 3000, "bench_relu_fp32": 5000,
-    "bench_softmax_i8": 100, "bench_softmax_fp16": 200,
+    "bench_avgpool_i8": 12000, "bench_avgpool_fp16": 1600,
+    "bench_avgpool_fp32": 1600,
+    "bench_conv_i8": 4700, "bench_conv_fp16": 7500, "bench_conv_fp32": 5800,
+    "bench_matmul_i8": 870, "bench_matmul_fp16": 540,
+    "bench_matmul_fp32": 170,
+    "bench_matmul_hmx_i8": 60000, "bench_matmul_hmx_fp16": 11000,
+    "bench_relu_i8": 54000, "bench_relu_fp16": 19000, "bench_relu_fp32": 12000,
+    "bench_softmax_i8": 390, "bench_softmax_fp16": 490,
     "bench_softmax_fp32": 500,
-    "bench_tanh_i8": 100, "bench_tanh_fp16": 500, "bench_tanh_fp32": 500,
+    "bench_tanh_i8": 650, "bench_tanh_fp16": 1200, "bench_tanh_fp32": 740,
 }
 OS_CASES = {
     "os_thread": 500, "os_pingpong": 5000, "os_mutex": 2000,
@@ -298,6 +301,30 @@ def version(binary):
     return text.splitlines()[0] if text else None
 
 
+def host_cpu():
+    """The host CPU: model name, microarchitecture and identification."""
+    try:
+        out = subprocess.run(["lscpu"], text=True, capture_output=True,
+                             timeout=60, env={**os.environ, "LC_ALL": "C"}
+                             ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    fields = dict(re.findall(r"^\s*([^:\n]+):[ \t]*(.*)$", out, re.M))
+    # The kernel's name for the core, which it has for Intel hosts (two for a
+    # hybrid CPU).  Elsewhere, see the model name, family and model number.
+    names = Path("/sys/bus/event_source/devices").glob("cpu*/caps/pmu_name")
+    uarch = ", ".join(sorted({name.read_text().strip() for name in names}))
+    return {
+        "model": fields.get("Model name"),
+        "uarch": uarch or None,
+        "arch": host_platform.machine(),
+        "vendor": fields.get("Vendor ID"),
+        "family": fields.get("CPU family"),
+        "model_number": fields.get("Model"),
+        "stepping": fields.get("Stepping"),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--platform", action="append", choices=PLATFORMS,
@@ -356,6 +383,7 @@ def main():
         "schema": 1,
         "started": now.isoformat(timespec="seconds"),
         "host": {"system": host_platform.platform(), "cpus": os.cpu_count(),
+                 "cpu": host_cpu(),
                  "load_average_at_start": os.getloadavg()},
         "hexagon_sim": {"path": str(setup.sim), "version": version(setup.sim),
                         "args": setup.sim_args},

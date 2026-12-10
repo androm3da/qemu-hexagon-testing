@@ -18,7 +18,6 @@
 
 #include "bench_common.h"
 
-#define BOS_MAX_THREADS 16
 #define BOS_STACK_BYTES 16384
 
 typedef void (*bos_fn)(void *);
@@ -222,48 +221,53 @@ static inline void bos_hvx_release(int unit)
 #include <h2.h>
 #include <h2_common_pmap.h>
 #include <h2_vecaccess.h>
+#include <pthread.h> /* libh2's, not the toolchain's */
 
 #define BOS_NAME "h2"
 #define BOS_PRIO 10
 
-/*
- * libh2 has no join.  A thread posts "done" and stops, and may still be on
- * its stack when the joiner wakes, so stacks are reused only after a full
- * trip around a pool much larger than the number of live threads.
- */
-#define BOS_STACKS (4 * BOS_MAX_THREADS)
-static unsigned long long bos_stacks[BOS_STACKS]
-    [BOS_STACK_BYTES / sizeof(unsigned long long)];
-static unsigned bos_next_stack; /* only the main thread creates threads */
-
 typedef struct {
     bos_fn fn;
     void *arg;
-    h2_sem_t done;
+    pthread_t id;
+    void *stack;
 } bos_thread_t;
 typedef h2_mutex_t bos_mutex_t;
 typedef h2_sem_t bos_sem_t;
 
-static inline void bos_trampoline(void *p)
+static inline void *bos_trampoline(void *p)
 {
     bos_thread_t *t = p;
     t->fn(t->arg);
-    h2_sem_up(&t->done);
-    h2_thread_stop(0);
+    return NULL;
 }
 
+/*
+ * Threads are joined with pthread_join, not with a semaphore posted by the
+ * thread: exiting takes a lock in libh2, and a join that returns earlier lets
+ * exiting threads pile up on it until the VM has no thread context left.
+ */
 static inline int bos_thread_create(bos_thread_t *t, bos_fn fn, void *arg)
 {
-    unsigned slot = bos_next_stack++ % BOS_STACKS;
-    void *top = &bos_stacks[slot][BOS_STACK_BYTES / sizeof(unsigned long long)];
+    pthread_attr_t attr;
+    struct sched_param sched = { .sched_priority = BOS_PRIO };
+
     t->fn = fn;
     t->arg = arg;
-    h2_sem_init_val(&t->done, 0);
-    int id = h2_thread_create((void *)bos_trampoline, top, t, BOS_PRIO);
-    return (id == 0 || (id & 1)) ? -1 : 0;
+    t->stack = aligned_alloc(8, BOS_STACK_BYTES);
+    pthread_attr_init(&attr);
+    pthread_attr_setschedparam(&attr, &sched);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
+    pthread_attr_setstack(&attr, t->stack, BOS_STACK_BYTES);
+    return pthread_create(&t->id, &attr, bos_trampoline, t) ? -1 : 0;
 }
 
-static inline void bos_thread_join(bos_thread_t *t) { h2_sem_down(&t->done); }
+static inline void bos_thread_join(bos_thread_t *t)
+{
+    pthread_join(t->id, NULL);
+    free(t->stack);
+}
+
 static inline void bos_mutex_init(bos_mutex_t *m) { h2_mutex_init(m); }
 static inline void bos_mutex_lock(bos_mutex_t *m) { h2_mutex_lock(m); }
 static inline void bos_mutex_unlock(bos_mutex_t *m) { h2_mutex_unlock(m); }

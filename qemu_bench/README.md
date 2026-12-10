@@ -63,7 +63,10 @@ case, so an interrupted run keeps what finished.
 ```json
 {
   "schema": 1,
-  "started": "...", "host": {...}, "hexagon_sim": {...}, "qemu": {...},
+  "started": "...",
+  "host": {"system": "...", "cpus": 0, "load_average_at_start": [...],
+           "cpu": {"model": "...", "uarch": "...", "family": "...", ...}},
+  "hexagon_sim": {...}, "qemu": {...},
   "repeat": 1, "scale": 1.0,
   "results": [
     {
@@ -92,8 +95,15 @@ each case on both simulators.  It needs matplotlib.
 ## Reading the numbers
 
 * The time is that of the whole simulator process: start-up, loading, boot and
-  the program.  For short programs that is mostly start-up.  `--scale 10`
-  multiplies the iteration counts so that the program dominates.
+  the program.
+* A Standalone OS kernel computes a scalar reference once, runs the HVX or HMX
+  operation N times and checks the result.  N is chosen so that the one-time
+  work is about 10% of the run at most.  At small N the ratio describes that
+  scalar code instead: it is very different for fp16 matrix multiplication.
+* The `os_*` and Linux cases are shorter, and start-up or boot is a visible part
+  of them.  `--scale` multiplies every iteration count.
+* The whole suite takes about half an hour, most of it in `hexagon-sim`.
+  `--scale 0.01` is a quick check that everything still passes.
 * Runs are sequential.  Use an idle machine, and `--repeat` to see the noise.
 * `--qemu-args='-accel tcg,thread=single'` separates failures and costs that
   come from running guest hardware threads in parallel.

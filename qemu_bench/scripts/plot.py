@@ -39,7 +39,7 @@ PLATFORMS = [
 ]
 
 ROW_IN = 0.23
-TOP_IN = 1.25
+TOP_IN = 1.42
 BOTTOM_IN = 0.6
 WIDTH_IN = 9.0
 
@@ -79,6 +79,17 @@ def qemu_label(data, cases):
 def case_name(case):
     name = case["name"].removeprefix("bench_")
     return name.replace("_", " ") if case["platform"] == "linux" else name
+
+
+def host_label(data):
+    """One line naming the host CPU, or "" if the results do not say."""
+    host = data.get("host") or {}
+    cpu = host.get("cpu") or {}
+    if not cpu.get("model"):
+        return ""
+    uarch = f" ({cpu['uarch']})" if cpu.get("uarch") else ""
+    cpus = f", {host['cpus']} CPUs" if host.get("cpus") else ""
+    return f"Host: {cpu['model']}{uarch}{cpus}."
 
 
 def layout(data):
@@ -176,6 +187,7 @@ def plot(data, output):
              color=MUTED)
     fig.text(0.015, from_top(0.65), "Iteration counts differ between cases, "
              "so compare the two marks within a row.", color=MUTED)
+    fig.text(0.015, from_top(0.82), host_label(data), color=MUTED)
     handles = [
         Line2D([], [], marker="o", linestyle="", color=SIM_COLOR,
                markersize=7, label=sim_name),
@@ -183,9 +195,9 @@ def plot(data, output):
                markersize=6.2, label="qemu-system-hexagon"),
     ]
     fig.legend(handles=handles, loc="center left", ncols=2, frameon=False,
-               bbox_to_anchor=(0.005, from_top(0.9)), handletextpad=0.2,
+               bbox_to_anchor=(0.005, from_top(1.07)), handletextpad=0.2,
                labelcolor=INK)
-    fig.text(0.985, from_top(0.9), "sim time ÷ QEMU time", ha="right",
+    fig.text(0.985, from_top(1.07), "sim time ÷ QEMU time", ha="right",
              va="center", color=MUTED)
     fig.text(0.015, 0.12 / height, "Below 1×, QEMU was slower than "
              "hexagon-sim.", color=MUTED, fontsize=7.5)
