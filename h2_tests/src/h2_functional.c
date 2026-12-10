@@ -35,7 +35,11 @@
 #ifndef MIN_HW_THREADS
 #define MIN_HW_THREADS 4
 #endif
-/* Temporary: build with -DHAVE_HMX=0 to drop all HMX use. */
+/* Name reported in the PASS/FAIL line; the Makefile builds a variant too. */
+#ifndef TEST_NAME
+#define TEST_NAME "h2_functional"
+#endif
+/* Build with -DHAVE_HMX=0 to drop all HMX use, for a target without HMX. */
 #ifndef HAVE_HMX
 #define HAVE_HMX 1
 #endif
@@ -95,7 +99,7 @@ static HVX_Vector hvx_out[MAX_TASKS] __attribute__((aligned(128)));
     do {                                                                       \
         if (!(cond)) {                                                         \
             printf("FAIL config: need " #cond ": " fmt "\n", ##__VA_ARGS__);   \
-            printf("FAIL h2_functional (unsupported configuration)\n");        \
+            printf("FAIL " TEST_NAME " (unsupported configuration)\n");        \
             exit(1);                                                           \
         }                                                                      \
     } while (0)
@@ -237,7 +241,7 @@ int main(void)
     int hmx_units = h2_info(INFO_HMX_INSTANCES);
     unsigned vtcm_base = h2_info(INFO_VTCM_BASE);
     unsigned vtcm_size = h2_info(INFO_VTCM_SIZE) * 1024;
-    printf("h2_functional: %u hw threads, HVX %d bytes x %d contexts, "
+    printf(TEST_NAME ": %u hw threads, HVX %d bytes x %d contexts, "
            "%d HMX, VTCM %#x (%u KB)\n",
            hthreads, hvx_len, hvx_ctx, hmx_units, vtcm_base, vtcm_size / 1024);
 
@@ -279,7 +283,7 @@ int main(void)
         int id = h2t_spawn(i, task, (void *)i, 10 + (i % 3));
         if (id == 0 || (id & 1)) {
             /* Existing workers are blocked at the barrier.  Do not wait on done. */
-            return h2t_finish("h2_functional");
+            return h2t_finish(TEST_NAME);
         }
     }
     for (unsigned i = 0; i < ntasks; i++) {
@@ -287,7 +291,10 @@ int main(void)
     }
 
     unsigned long long order_exp = 0;
-    unsigned hvx_exp = 0, hmx_exp = 0;
+    unsigned hvx_exp = 0;
+#if HAVE_HMX
+    unsigned hmx_exp = 0;
+#endif
     for (unsigned me = 0; me < ntasks; me++) {
         order_exp += (unsigned long long)(me + 1) * (me + 1) * ITERATIONS;
         for (unsigned l = 0; l < LANES; l++) {
@@ -313,5 +320,5 @@ int main(void)
     H2T_CHECK(hmx_sum == hmx_exp, "HMX total %u != %u", hmx_sum, hmx_exp);
     h2_tlb_free(t);
 #endif
-    return h2t_finish("h2_functional");
+    return h2t_finish(TEST_NAME);
 }

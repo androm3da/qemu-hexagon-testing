@@ -30,6 +30,7 @@ HVX unit, a working timer, a lockable HMX unit, mappable VTCM) and prints
 ```
 make                 # build all tests into build/<arch>/
 make check           # run on hexagon-sim
+make check-qemu      # run on qemu-system-hexagon (QEMU=<path>)
 make ARCH=v68 check
 ```
 

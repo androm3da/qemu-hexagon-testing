@@ -25,16 +25,47 @@ with a context, an HMX unit, enough VTCM, timer and l2vic present) and prints
 ## Build and run
 
 ```
-make                 # clones upstream h2 into build/h2-src (or use H2_SRC=<checkout>), builds it and the tests
+make                 # clones h2 into build/h2-src (or use H2_SRC=<checkout>), builds it and the tests
 make check           # run on hexagon-sim
+make check-qemu      # run on qemu-system-hexagon
 make ARCHV=68        # v68 instead of the default v73
 ```
+
+### On a QEMU machine
+
+`h2_builds` builds h2 for each machine of `qemu-system-hexagon`.  With
+`MACHINE=<config name from ../h2_builds/configs>` the tests are linked at that
+machine's guest address, against the libh2 built there:
+
+```
+make MACHINE=qcs6490-cdsp check-machine    # QEMU=<qemu-system-hexagon>
+```
+
+This runs `qemu-system-hexagon -M <machine> -bios <booter> -semihosting-config
+enable=on,target=native,arg=booter,arg=<test>`; the booter is
+`../h2_builds/build/<machine>/booter`.  To use the booter that QEMU installs
+(`pc-bios/hexagon_booter_<machine>`) instead, link the guests at the address
+that booter uses:
+
+```
+make MACHINE=qcs6490-cdsp GUEST_START=0xa2000000 BOOTER=<qemu>/pc-bios/hexagon_booter_qcs6490_cdsp check-machine
+```
+
+`make -C ../h2_builds package` puts both sets of guests in `h2-builds.tar.gz`,
+under `tests/<machine>/` and `tests/qemu-booter/<machine>/`.
+
+Two programs are built from `h2_functional.c`: `h2_functional`, and
+`h2_functional_nohmx` with `-DHAVE_HMX=0`.  QEMU does not implement HMX yet (the
+first `mxmem` faults), so `h2_functional` is listed in
+`scripts/qemu_machine_xfail.txt` and reports XFAIL; `h2_functional_nohmx`
+passes on qcs6490-cdsp and sm8975-nsp with either booter.
 
 The h2 build uses `USE_PKW=0` (Qualcomm-internal tool selector) and
 `NULL_ANGEL_TRAP=1` (hexagon-sim hangs in the booter without it).
 
 A test passes when it prints `PASS <name>`, prints no `FAIL` line, and the
-simulator exits 0. 
+simulator exits 0.  `scripts/qemu_xfail.txt` lists tests that currently fail on
+qemu; they are reported as `XFAIL` and do not fail `make check-qemu`.
 
 ## Notes for writing tests
 

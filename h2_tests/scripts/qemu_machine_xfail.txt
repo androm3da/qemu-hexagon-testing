@@ -1,0 +1,5 @@
+# Tests that fail on the QEMU machines of ../h2_builds, with the reason.
+# run_tests.sh qemu-machine reports them as XFAIL.
+#
+# QEMU does not implement HMX yet: the first mxmem instruction faults.
+h2_functional

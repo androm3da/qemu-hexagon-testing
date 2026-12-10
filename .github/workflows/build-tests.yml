@@ -582,4 +582,4 @@ jobs:
           gh release create "$TAG_NAME" \
             --title "Release $TAG_NAME" \
             --notes "$CHANGELOG" \
-            artifacts/*.tar.gz h2-files/*
+            artifacts/*.tar.gz h2-files/booter_* h2-files/loadlinux_* h2-files/placements.txt

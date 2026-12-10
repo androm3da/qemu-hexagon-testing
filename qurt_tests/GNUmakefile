@@ -3,6 +3,7 @@
 #
 #   make                 # build all tests into build/$(ARCH)/
 #   make check           # run all tests on hexagon-sim
+#   make check-qemu      # run all tests on qemu-system-hexagon (QEMU=<path>)
 #   make ARCH=v68 ...    # target v68 instead of v73
 #   make V=1             # show full command lines
 
@@ -46,9 +47,12 @@ $(BUILD)/%: $(BUILD)/%.o
 .SECONDARY:
 
 check: all
-	@ARCH=$(ARCH) SDK=$(SDK) TOOLS=$(TOOLS) scripts/run_tests.sh $(EXES)
+	@ARCH=$(ARCH) SDK=$(SDK) TOOLS=$(TOOLS) scripts/run_tests.sh sim $(EXES)
+
+check-qemu: all
+	@ARCH=$(ARCH) SDK=$(SDK) TOOLS=$(TOOLS) scripts/run_tests.sh qemu $(EXES)
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all check clean
+.PHONY: all check check-qemu clean
