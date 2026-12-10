@@ -14,6 +14,7 @@
 #include <string.h>
 #include "hmx_intrinsics.h"
 #include "bench_common.h"
+#include "bench_hmx_platform.h"
 
 #define SPATIAL 32u
 #define ICH     32u
@@ -108,7 +109,7 @@ int main(int argc, char **argv)
     bench_rng_t rng;
     bench_rng_seed(&rng, 0xb2b2u);
 
-    uint8_t *base = aligned_alloc(0x10000, VTCM_SIZE);
+    uint8_t *base = bench_hmx_alloc(VTCM_SIZE);
     uint8_t *act = base + VTCM_ACT_OFF;
     uint8_t *wei = base + VTCM_WEI_OFF;
     uint8_t *bias_area = base + VTCM_BIAS_OFF;

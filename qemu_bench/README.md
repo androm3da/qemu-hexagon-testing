@@ -1,0 +1,108 @@
+# qemu_bench: qemu-system-hexagon against hexagon-sim
+
+Runs the same guest programs on `hexagon-sim` (the reference) and
+`qemu-system-hexagon`, checks each one's result, and records the **host
+wall-clock time** of every simulator process in a JSON file.  It is not part of
+CI.
+
+```
+make -C qemu_bench run                        # build everything, run everything
+make -C qemu_bench run PLATFORMS="qurt h2"    # some platforms only
+make -C qemu_bench run ARGS="--repeat 5"      # options for scripts/bench.py
+
+# after building, bench.py can be run directly
+qemu_bench/scripts/bench.py --list
+qemu_bench/scripts/bench.py --filter matmul --qemu ~/qemu/build/qemu-system-hexagon
+```
+
+## What runs
+
+| platform     | programs | how it boots |
+|--------------|----------|--------------|
+| `standalone` | the HVX and HMX compute kernels in `hvx/` and `hmx/` | Standalone OS with semihosting, v73 |
+| `qurt`       | `os/os_*.c` and `qurt_tests/qurt_functional` | SDK `runelf.pbn`, v73 |
+| `h2`         | `os/os_*.c`, `h2_functional`, `h2_functional_nohmx` | h2 `booter` for `qcs6490-cdsp`, v68 |
+| `linux`      | `boot`: start Linux and power off.  `boot_test`: run a short pass of the `os_*` programs and one HVX kernel first | h2 `loadlinux` and a kernel for `qcs6490-cdsp`, v68 |
+
+The `os_*` programs are the same source on QuRT, h2 and Linux (`os/bos.h` maps
+them to each OS):
+
+| program       | exercises |
+|---------------|-----------|
+| `os_thread`   | thread creation and exit |
+| `os_pingpong` | semaphore handoff between two threads: wakeup, context switch |
+| `os_mutex`    | lock contention with more threads than hardware threads |
+| `os_sleep`    | timed sleeps: timer and interrupt delivery |
+| `os_mem`      | map, touch and unmap 64KB: TLB |
+| `os_hvx`      | more threads than HVX contexts sharing them |
+
+## Requirements
+
+* Hexagon SDK 6.7.0.0 (`SDK=`): compiler, `hexagon-sim`, QuRT.
+* `qemu-system-hexagon`.  SDK 6.7.0.0 ships none, see below.
+* For `h2` and `linux`: `h2_builds` clones h2 from GitHub on first use.
+* For `linux`: the open source toolchain (`HEXAGON_LINUX_TOOLCHAIN=`, default
+  clang+llvm 20.1.4), a clean Linux tree with Hexagon `qcs6490_cdsp_defconfig`
+  support (`LINUX_SRC=`, default `~/src/linux`), `gcc`, `dtc` and `fdtput`.
+
+## Which QEMU
+
+`--qemu PATH` (or `$QEMU`) selects one QEMU for everything, and
+`--qemu-<platform>` overrides it for one platform.  Without either,
+`standalone` and `qurt` use the SDK 6.4.0.2 QEMU if it is installed, and `h2`
+and `linux` use the one in `PATH`: they need the `qcs6490-cdsp` machine, which
+the SDK QEMU does not have.  The machine is picked from what `-M help` lists;
+`--machine <platform>=<name>` overrides it.  The JSON records the binary and
+version used for each result.
+
+## Results
+
+`results/bench-<UTC time>.json`, or `-o FILE`.  It is rewritten after every
+case, so an interrupted run keeps what finished.
+
+```json
+{
+  "schema": 1,
+  "started": "...", "host": {...}, "hexagon_sim": {...}, "qemu": {...},
+  "repeat": 1, "scale": 1.0,
+  "results": [
+    {
+      "platform": "h2", "name": "os_sleep", "arg": 100,
+      "sim":  {"status": "pass", "exit_code": 0, "wall_s": [...],
+               "wall_s_min": 0.0, "wall_s_median": 0.0,
+               "command": "...", "log": "..."},
+      "qemu": {"...": "...", "qemu": "/path/to/qemu-system-hexagon"},
+      "sim_over_qemu": 0.0
+    }
+  ]
+}
+```
+
+`status` is `pass`, `fail` (non-zero exit or the program did not report
+success), `timeout`, `error`, `unsupported` (no suitable QEMU machine) or
+`not-built`.  `sim_over_qemu` is given only when both passed.  A failing case
+does not stop the run, and `bench.py` then exits with status 1.
+
+## Reading the numbers
+
+* The time is that of the whole simulator process: start-up, loading, boot and
+  the program.  For short programs that is mostly start-up.  `--scale 10`
+  multiplies the iteration counts so that the program dominates.
+* Runs are sequential.  Use an idle machine, and `--repeat` to see the noise.
+* `--qemu-args='-accel tcg,thread=single'` separates failures and costs that
+  come from running guest hardware threads in parallel.
+* `os_sleep` sleeps for a fixed amount of guest time, so it compares how each
+  simulator advances guest time while idle, not how fast it executes.
+* `hexagon-sim` runs without `--timing`.  `--sim-args=--timing` adds it, and is
+  much slower.
+* A booted Linux has no console on `hexagon-sim`.  The guest's `/init` writes to
+  a page of memory above its RAM, and `loadlinux` prints that page after Linux
+  powers off (`linux/init.c`, `linux/loadlinux-bench.patch`).  Both simulators
+  boot the same loader, kernel image and device tree.
+
+## linux-user builds of the compute kernels
+
+`scripts/build.sh` builds `hvx/` and `hmx/` for `hexagon-unknown-linux-musl`
+into `output/` (CI packages these), and `scripts/run.sh` runs them under
+`qemu-hexagon`.  `TARGET=standalone scripts/build.sh` builds the Standalone OS
+versions used here.

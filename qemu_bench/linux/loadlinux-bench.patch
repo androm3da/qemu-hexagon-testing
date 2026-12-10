@@ -1,0 +1,90 @@
+--- a/linux/loadlinux.c	2026-12-09 18:19:20.189637038 -0600
++++ b/linux/loadlinux.c	2026-12-09 18:19:20.219637381 -0600
+@@ -165,11 +165,65 @@
+  * those registers in its entry page.  Return the DTB physical address
+  * if one was passed and looks valid, else 0.
+  */
++#ifdef BENCH_CONSOLE_ADDR
++/*
++ * qemu_bench: the guest reports through a page of memory outside its RAM,
++ * because hexagon-sim has no UART.  Layout: magic, length, text.
++ */
++#define BENCH_CONSOLE_MAGIC 0x4e4f4342 /* "BCON" */
++#define BENCH_LINE 32
++
++static void bench_console_sync(unsigned long bytes, int flush)
++{
++	unsigned long a;
++
++	for (a = BENCH_CONSOLE_ADDR; a < BENCH_CONSOLE_ADDR + bytes; a += BENCH_LINE) {
++		if (flush) asm volatile ("dccleaninva(%0)" : :"r"(a):"memory");
++		else asm volatile ("dcinva(%0)" : :"r"(a):"memory");
++	}
++	asm volatile (" syncht ");
++}
++
++static void bench_console_reset(void)
++{
++	volatile unsigned long *hdr = (void *)BENCH_CONSOLE_ADDR;
++
++	hdr[0] = 0;
++	hdr[1] = 0;
++	bench_console_sync(BENCH_LINE, 1);
++}
++
++static void bench_console_print(void)
++{
++	volatile unsigned long *hdr = (void *)BENCH_CONSOLE_ADDR;
++	unsigned long len;
++
++	bench_console_sync(BENCH_CONSOLE_SIZE, 0);
++	if (hdr[0] != BENCH_CONSOLE_MAGIC) {
++		printf("loadlinux: no guest console\n");
++		return;
++	}
++	len = hdr[1];
++	if (len > BENCH_CONSOLE_SIZE - 8) len = BENCH_CONSOLE_SIZE - 8;
++	fwrite((const void *)(hdr + 2), 1, len, stdout);
++	fflush(stdout);
++}
++#endif
++
+ static unsigned long boot_dtb_addr(void) {
+ 
+ 	unsigned long r0 = h2_info(INFO_BOOT_R00);
+ 	unsigned long r1 = h2_info(INFO_BOOT_R01);
+ 
++#ifdef BENCH_DTB_OFFSET
++	/*
++	 * qemu_bench: a device tree embedded in the kernel image wins over the
++	 * platform's, so that every simulator boots the same machine.
++	 */
++	if (*(volatile unsigned long *)(LINUX_LOAD_ADDR + BENCH_DTB_OFFSET) == 0xedfe0dd0)
++		return LINUX_LOAD_ADDR + BENCH_DTB_OFFSET;
++#endif
++
+ 	if (r1 != 0 || r0 == 0 || (r0 & 3) != 0)
+ 		return 0;
+ 
+@@ -331,6 +385,10 @@
+ 
+ 	boot_ucos();
+ 
++#ifdef BENCH_CONSOLE_ADDR
++	bench_console_reset();
++#endif
++
+ 	do {
+ 		linux_vm = boot_linux(fname);
+ 
+@@ -345,6 +403,10 @@
+ 		h2_vmfree(linux_vm);
+ 	} while (status == VM_STATUS_REBOOT);
+ 
++#ifdef BENCH_CONSOLE_ADDR
++	bench_console_print();
++#endif
++
+ #ifdef SHUTDOWN_AFTER_GUEST_EXIT
+ 	/*
+ 	 * Linux is done for good (not rebooting).  Ask H2 to stop this (the

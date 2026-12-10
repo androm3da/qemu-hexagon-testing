@@ -4,8 +4,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 #
-# Cross-compile every qemu_bench/{hvx,hmx}/bench_*.c into a statically
-# linked hexagon-unknown-linux-musl binary under qemu_bench/output/.
+# Cross-compile every qemu_bench/{hvx,hmx}/bench_*.c, by default into a
+# statically linked hexagon-unknown-linux-musl binary under qemu_bench/output/.
+#
+#   TARGET=linux       (default) HEXAGON_CLANG is the open source toolchain
+#   TARGET=standalone  Standalone OS, with hexagon-clang from the SDK
+#   OUT_DIR, HEXAGON_ARCH (default v73), SDK may also be set.
 #
 # qhl_hvx sources are compiled directly into each hvx/bench_* binary that
 # calls into qhblas_hvx/qhmath_hvx/qhdsp_hvx (from source, not the SDK's
@@ -16,13 +20,30 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH_DIR="$(dirname "$SCRIPT_DIR")"
-OUT_DIR="$BENCH_DIR/output"
+OUT_DIR="${OUT_DIR:-$BENCH_DIR/output}"
+TARGET="${TARGET:-linux}"
+ARCH="${HEXAGON_ARCH:-v73}"
+SDK_ROOT="${SDK:-/opt/Hexagon_SDK/6.7.0.0}"
 
-CLANG="${HEXAGON_CLANG:-/local/mnt/workspace/install/clang+llvm-21.1.8-cross-hexagon-unknown-linux-musl/x86_64-linux-gnu/bin/clang}"
-SDK="${HEXAGON_QHL_HVX_DIR:-/opt/Hexagon_SDK/6.4.0.2/libs/qhl_hvx}"
-QHCOMPLEX_INC="${HEXAGON_QHCOMPLEX_INC:-/opt/Hexagon_SDK/6.4.0.2/libs/qhl/inc/qhcomplex}"
+case "$TARGET" in
+linux)
+    CLANG="${HEXAGON_CLANG:-/opt/clang+llvm-20.1.4-cross-hexagon-unknown-linux-musl/x86_64-linux-gnu/bin/clang}"
+    TARGET_FLAGS=(--target=hexagon-unknown-linux-musl -static)
+    ;;
+standalone)
+    CLANG="${HEXAGON_CLANG:-$SDK_ROOT/tools/HEXAGON_Tools/21.0.04/Tools/bin/hexagon-clang}"
+    TARGET_FLAGS=(-G0)
+    ;;
+*)
+    echo "TARGET must be linux or standalone, not '$TARGET'" >&2
+    exit 2
+    ;;
+esac
 
-COMMON_FLAGS=(--target=hexagon-unknown-linux-musl -mv73 -mhvx -mhvx-length=128B -O2 -static)
+SDK="${HEXAGON_QHL_HVX_DIR:-$SDK_ROOT/libs/qhl_hvx}"
+QHCOMPLEX_INC="${HEXAGON_QHCOMPLEX_INC:-$SDK_ROOT/libs/qhl/inc/qhcomplex}"
+
+COMMON_FLAGS=("${TARGET_FLAGS[@]}" "-m$ARCH" -mhvx -mhvx-length=128B -O2)
 HVX_INC=(-I "$BENCH_DIR/common" -I "$BENCH_DIR/hvx"
          -I "$SDK/inc/qhblas_hvx" -I "$SDK/inc/qhmath_hvx"
          -I "$SDK/inc/qhdsp_hvx" -I "$SDK/inc/qhdsp_hvx/image_processing"

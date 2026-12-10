@@ -4,13 +4,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 #
-# Run every qemu_bench binary under qemu-hexagon, tabulating wall-clock
+# Run every linux-user qemu_bench binary under qemu-hexagon ($QEMU), tabulating wall-clock
 # time and PASS/FAIL for each. Usage: run.sh [N]
 #
-# All benchmarks (including HMX) run under the qemu-hexagon-sysemu build
-# below -- the in-tree build's HMX TCG implementation is incomplete, so
-# HMX binaries there don't run correctly; this binary is confirmed to run
-# both plain-HVX and HMX .word-polyfill binaries correctly.
+# The HMX benchmarks need a qemu-hexagon that implements HMX.  To compare
+# qemu-system-hexagon with hexagon-sim, use scripts/bench.py instead.
 
 set -uo pipefail
 
@@ -18,7 +16,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH_DIR="$(dirname "$SCRIPT_DIR")"
 OUT_DIR="$BENCH_DIR/output"
 
-QEMU=/local/mnt/workspace/install/qemu-hexagon-sysemu-10-july-2026/bin/qemu-hexagon
+QEMU="${QEMU:-qemu-hexagon}"
 N="${1:-100}"
 
 printf "%-28s %-6s %10s\n" "benchmark" "result" "wall(s)"

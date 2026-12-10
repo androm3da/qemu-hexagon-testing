@@ -13,6 +13,19 @@
 #include <math.h>
 
 /*
+ * Standalone OS (the other non-Linux builds are the os/ programs, which leave
+ * this to their kernel): HVX is off until a thread asks for it.
+ */
+#if !defined(__linux__) && !defined(BOS_QURT) && !defined(BOS_H2) && \
+    defined(__HVX__)
+#include <hexagon_standalone.h>
+static void __attribute__((constructor)) bench_acquire_hvx(void)
+{
+    SIM_ACQUIRE_HVX;
+}
+#endif
+
+/*
  * argv[1], if present, is the repeat count N (how many times the
  * benchmarked op runs). Defaults to 1.
  */
