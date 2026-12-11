@@ -765,6 +765,30 @@ pub fn read_diag() -> u32 {
     val
 }
 
+#[inline(always)]
+pub fn write_diag(val: u32) {
+    unsafe {
+        asm!("diag = {val}", val = in(reg) val, options(nomem, nostack));
+    }
+}
+
+/// LIVELOCK is system control register S35.
+#[inline(always)]
+pub fn read_livelock() -> u32 {
+    let val: u32;
+    unsafe {
+        asm!("{val} = s35", val = out(reg) val, options(nomem, nostack));
+    }
+    val
+}
+
+#[inline(always)]
+pub fn write_livelock(val: u32) {
+    unsafe {
+        asm!("s35 = {val}", "isync", val = in(reg) val, options(nostack));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Guest mode registers
 // ---------------------------------------------------------------------------
@@ -1108,6 +1132,30 @@ pub fn trigger_swi(mask: u32) {
     }
 }
 
+/// Raise a non-maskable interrupt on the threads in `mask`.
+///
+/// Whether the NMI is taken before or after the `nmi` packet commits is
+/// implementation-dependent: if the packet is not committed, `rte` from the
+/// NMI handler would re-execute it and re-raise the NMI forever.  To be
+/// robust against either, the address following the `nmi` packet is
+/// published in `nmi_resume`; the NMI handler (crt0.S) loads it into ELR
+/// one-shot before returning.  `p0` is clobbered.
+#[inline(always)]
+pub fn raise_nmi(mask: u32) {
+    unsafe {
+        asm!(
+            "{tmp} = ##2f",
+            "memw({resume}) = {tmp}",
+            "nmi({mask})",
+            "2:",
+            mask = in(reg) mask,
+            resume = in(reg) &raw mut nmi_resume,
+            tmp = out(reg) _,
+            options(nostack)
+        );
+    }
+}
+
 /// Clear a software interrupt with the given mask.
 #[inline(always)]
 pub fn clear_swi(mask: u32) {
@@ -1268,6 +1316,8 @@ extern "C" {
     pub static mut exception_count: u32;
     pub static mut nmi_cause: u32;
     pub static mut nmi_count: u32;
+    pub static mut nmi_diag: u32;
+    pub static mut nmi_resume: u32;
 }
 
 /// Reset all exception recording globals to zero.
@@ -1305,6 +1355,7 @@ pub fn reset_nmi_state() {
     unsafe {
         core::ptr::write_volatile(&raw mut nmi_cause, 0);
         core::ptr::write_volatile(&raw mut nmi_count, 0);
+        core::ptr::write_volatile(&raw mut nmi_diag, 0);
     }
 }
 
@@ -1316,6 +1367,12 @@ pub fn get_nmi_cause() -> u32 {
 /// Read NMI count (volatile).
 pub fn get_nmi_count() -> u32 {
     unsafe { core::ptr::read_volatile(&raw const nmi_count) }
+}
+
+/// Read the DIAG value latched by the imprecise-exception (NMI vector)
+/// handler on entry (volatile).
+pub fn get_nmi_diag() -> u32 {
+    unsafe { core::ptr::read_volatile(&raw const nmi_diag) }
 }
 
 // ---------------------------------------------------------------------------

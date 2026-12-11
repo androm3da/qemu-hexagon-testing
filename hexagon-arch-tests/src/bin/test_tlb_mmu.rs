@@ -11,6 +11,7 @@
 #![feature(asm_experimental_arch)]
 
 use core::arch::asm;
+use core::sync::atomic::{AtomicU32, Ordering};
 use hexagon_arch_tests::*;
 
 /// Use high TLB indices that won't conflict with runtime's fixed entries.
@@ -722,6 +723,11 @@ fn make_tlb_lo_4m(ppn_1m: u32, perm_bits: u32, cached: bool) -> u32 {
 
 const CAUSE_MULTI_TLB_MATCH: u32 = 0x44;
 
+/// DIAG value written before provoking an imprecise exception.  Neither
+/// nibble matches any expected result (0x4N), and the high nibble shares
+/// no set bits with 0x4 so an OR-merge is distinguishable from a replace.
+const DIAG_SEED: u32 = 0xB5;
+
 const SENTINEL_A: u32 = 0xDEAD_BEEF;
 const SENTINEL_B: u32 = 0xCAFE_BABE;
 
@@ -755,6 +761,9 @@ fn test_overlap_load_raises_nmi() {
     let lo_b = make_tlb_lo(PPN_B, TLB_PERM_XWRU, false);
 
     reset_nmi_state();
+    // Seed DIAG with a value whose high and low nibbles both differ from
+    // the expected result, so a stale or partially-updated DIAG is caught.
+    write_diag(DIAG_SEED);
     tlb_write(hi, lo_a, LOW_IDX);
     tlb_write(hi, lo_b, HIGH_IDX);
     isync();
@@ -764,11 +773,14 @@ fn test_overlap_load_raises_nmi() {
 
     let count = get_nmi_count();
     let cause = get_nmi_cause();
-    println!("  nmi_count={} nmi_cause=0x{:02x}", count, cause);
+    let diag = get_nmi_diag();
+    println!("  nmi_count={} nmi_cause=0x{:02x} diag=0x{:02x}", count, cause, diag);
 
     // The NMI MUST have fired
     check32_ne!(count, 0);
     check32!(cause, CAUSE_MULTI_TLB_MATCH);
+    // DIAG[7:4] = 0x4, DIAG[3:0] = TNUM of the offending thread (0 here).
+    check32!(diag, 0x40 | read_htid());
 
     tlb_invalidate(LOW_IDX);
     tlb_invalidate(HIGH_IDX);
@@ -793,6 +805,7 @@ fn test_overlap_store_raises_nmi() {
     let lo_b = make_tlb_lo(PPN_B, TLB_PERM_XWRU, false);
 
     reset_nmi_state();
+    write_diag(DIAG_SEED);
     tlb_write(hi, lo_a, LOW_IDX);
     tlb_write(hi, lo_b, HIGH_IDX);
     isync();
@@ -803,10 +816,77 @@ fn test_overlap_store_raises_nmi() {
 
     let count = get_nmi_count();
     let cause = get_nmi_cause();
-    println!("  nmi_count={} nmi_cause=0x{:02x}", count, cause);
+    let diag = get_nmi_diag();
+    println!("  nmi_count={} nmi_cause=0x{:02x} diag=0x{:02x}", count, cause, diag);
 
     check32_ne!(count, 0);
     check32!(cause, CAUSE_MULTI_TLB_MATCH);
+    check32!(diag, 0x40 | read_htid());
+
+    tlb_invalidate(LOW_IDX);
+    tlb_invalidate(HIGH_IDX);
+}
+
+static OVERLAP_T1_DONE: AtomicU32 = AtomicU32::new(0);
+
+/// Secondary-thread entry: perform the access that hits both overlapping
+/// TLB entries.
+extern "C" fn overlap_thread1_load() {
+    let _val = unsafe { core::ptr::read_volatile(VA_TEST as *const u32) };
+    OVERLAP_T1_DONE.store(1, Ordering::SeqCst);
+}
+
+/// DIAG[3:0] identifies the thread that caused the multi-TLB match.
+///
+/// Thread 1 performs the load that hits two TLB entries while thread 0
+/// waits for it.  DIAG[3:0] must report 1 (the offending thread), not 0
+/// (the thread running the NMI handler that happens to read it).
+fn test_overlap_diag_reports_offending_tnum() {
+    if !require_threads(1 << 1) {
+        return;
+    }
+    const LOW_IDX: u32 = 50;
+    const HIGH_IDX: u32 = 58;
+
+    unsafe {
+        core::ptr::write_volatile(PA_A as *mut u32, SENTINEL_A);
+        core::ptr::write_volatile(PA_B as *mut u32, SENTINEL_B);
+    }
+    syncht();
+
+    let hi = make_tlb_hi_vg(VPN_TEST, 0, true);
+    let lo_a = make_tlb_lo(PPN_A, TLB_PERM_XWRU, false);
+    let lo_b = make_tlb_lo(PPN_B, TLB_PERM_XWRU, false);
+
+    reset_nmi_state();
+    OVERLAP_T1_DONE.store(0, Ordering::SeqCst);
+    write_diag(DIAG_SEED);
+    tlb_write(hi, lo_a, LOW_IDX);
+    tlb_write(hi, lo_b, HIGH_IDX);
+    isync();
+
+    set_thread_entry(1, Some(overlap_thread1_load));
+    start_threads(1 << 1);
+
+    let mut done = false;
+    for _ in 0..10000 {
+        if OVERLAP_T1_DONE.load(Ordering::SeqCst) == 1 {
+            done = true;
+            break;
+        }
+        busy_loop(10);
+    }
+    check!(done);
+
+    let count = get_nmi_count();
+    let cause = get_nmi_cause();
+    let diag = get_nmi_diag();
+    println!("  nmi_count={} nmi_cause=0x{:02x} diag=0x{:02x}", count, cause, diag);
+
+    check32_ne!(count, 0);
+    check32!(cause, CAUSE_MULTI_TLB_MATCH);
+    check32!(diag & 0xF0, 0x40);
+    check32!(diag & 0x0F, 1);
 
     tlb_invalidate(LOW_IDX);
     tlb_invalidate(HIGH_IDX);
@@ -1023,6 +1103,10 @@ pub extern "C" fn rust_main() -> i32 {
     // Overlap resolution tests — assert multi-TLB-match NMI fires
     run_test("overlap_load_raises_nmi", test_overlap_load_raises_nmi);
     run_test("overlap_store_raises_nmi", test_overlap_store_raises_nmi);
+    run_test(
+        "overlap_diag_offending_tnum",
+        test_overlap_diag_reports_offending_tnum,
+    );
     run_test("overlap_lowest_idx_wins", test_overlap_resolution_lowest_index_wins);
     run_test("overlap_lowest_idx_reversed", test_overlap_resolution_lowest_index_reversed);
 

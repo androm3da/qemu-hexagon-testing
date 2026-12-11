@@ -407,6 +407,22 @@ event_handle_nmi:
 	r0 = ssr
 	r1 = extractu(r0, #8, #0)  /* SSR.CAUSE */
 	memw(##nmi_cause) = r1
+	r2 = diag
+	memw(##nmi_diag) = r2
+	/* Optional resume address: lets a test that raises an NMI with the
+	 * nmi instruction continue after it regardless of whether the
+	 * implementation takes the NMI before or after that packet commits.
+	 * One-shot.  The NMI is asynchronous, so preserve P3:0 around the
+	 * compare (r3 is saved above and restored below). */
+	r3 = p3:0
+	r2 = memw(##nmi_resume)
+	p0 = cmp.eq(r2, #0)
+	if (p0) jump 1f
+	elr = r2
+	r2 = #0
+	memw(##nmi_resume) = r2
+1:
+	p3:0 = r3
 	r3 = memw(##nmi_count)
 	r3 = add(r3, #1)
 	memw(##nmi_count) = r3
@@ -1125,6 +1141,12 @@ nmi_cause:
 	.word 0
 	.global nmi_count
 nmi_count:
+	.word 0
+	.global nmi_diag
+nmi_diag:
+	.word 0
+	.global nmi_resume
+nmi_resume:
 	.word 0
 
 	/* Semihosting heap params */

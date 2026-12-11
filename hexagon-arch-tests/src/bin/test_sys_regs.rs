@@ -208,6 +208,25 @@ fn test_syscfg_dmt() {
     check!(syscfg & (1 << 15) != 0);
 }
 
+/// DIAG is an 8-bit read/write field: writes round-trip, and bits above
+/// bit 7 read as zero.  Imprecise exception handling relies on software
+/// being able to seed and read DIAG[7:0].
+fn test_diag_readwrite() {
+    let saved = read_diag();
+
+    for val in [0x00u32, 0xFF, 0xA5, 0x5A, 0x30, 0x2F] {
+        write_diag(val);
+        check32!(read_diag(), val);
+    }
+
+    write_diag(0xFFFF_FFFF);
+    check32!(read_diag(), 0xFF);
+    write_diag(0x1234_5600);
+    check32!(read_diag(), 0x00);
+
+    write_diag(saved);
+}
+
 #[no_mangle]
 pub extern "C" fn rust_main() -> i32 {
     test_suite_begin("System Registers");
@@ -226,6 +245,7 @@ pub extern "C" fn rust_main() -> i32 {
     run_test("evb_write", test_evb_write);
     run_test("badva_elr_direct", test_badva_elr_direct);
     run_test("diag", test_diag);
+    run_test("diag_readwrite", test_diag_readwrite);
     run_test("ssr_asid", test_ssr_asid);
     run_test("syscfg_dmt", test_syscfg_dmt);
 

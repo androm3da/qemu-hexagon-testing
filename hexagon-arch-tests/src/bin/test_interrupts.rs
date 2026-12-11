@@ -306,6 +306,51 @@ fn test_ciad_explicit() {
     clear_all_swi();
 }
 
+/// Cause code reported in SSR[CAUSE] for an NMI.
+const CAUSE_NMI: u32 = 0x43;
+
+/// DIAG across an NMI raised with the `nmi` instruction.
+///
+/// The architected NMI diagnostic code is DIAG[7:4] = 0x3 with DIAG[3:0]
+/// unchanged.  That table describes the NMI pin; the reference simulator
+/// (hexagon-sim) models the `nmi` instruction through the same path without
+/// touching DIAG at all, and only forces DIAG[7:4] = 0x3 when the NMI is
+/// injected by the verification hook.  The `nmi` instruction is therefore
+/// allowed to either leave DIAG alone or apply the 0x3 code, but nothing
+/// else: DIAG[3:0] must never change, and DIAG[7:4] must be exactly 0x3 or
+/// exactly the seeded value (no OR-merge, no other garbage).
+fn test_nmi_diag() {
+    let saved = read_diag();
+
+    for seed in [0x00u32, 0x05, 0x0A, 0x0F, 0x95, 0xF0, 0xFA, 0x2C, 0x45] {
+        write_diag(seed);
+        reset_nmi_state();
+
+        raise_nmi(1 << 0);
+        busy_loop(50);
+
+        let diag = get_nmi_diag();
+        println!(
+            "  seed=0x{:02x} nmi_count={} cause=0x{:02x} diag=0x{:02x}",
+            seed,
+            get_nmi_count(),
+            get_nmi_cause(),
+            diag
+        );
+        check32!(get_nmi_count(), 1);
+        check32!(get_nmi_cause(), CAUSE_NMI);
+        // DIAG[3:0] is unchanged.
+        check32!(diag & 0x0F, seed & 0x0F);
+        // DIAG[7:4] is 0x3 (replaced, not OR-ed in) or untouched.
+        let hi = diag & 0xF0;
+        check!(hi == 0x30 || hi == (seed & 0xF0));
+        // DIAG after the handler returns still holds the same value.
+        check32!(read_diag(), diag);
+    }
+
+    write_diag(saved);
+}
+
 #[no_mangle]
 pub extern "C" fn rust_main() -> i32 {
     test_suite_begin("Interrupts");
@@ -321,6 +366,7 @@ pub extern "C" fn rust_main() -> i32 {
     run_test("iad_cleared_after_handler", test_iad_cleared_after_handler);
     run_test("iassign_readwrite", test_iassign_readwrite);
     run_test("ciad_explicit", test_ciad_explicit);
+    run_test("nmi_diag", test_nmi_diag);
 
     test_suite_end() as i32
 }
