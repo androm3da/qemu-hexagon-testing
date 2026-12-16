@@ -26,16 +26,18 @@ BENCH = Path(__file__).resolve().parent.parent
 ROOT = BENCH.parent
 BUILD = BENCH / "build"
 H2_MACHINE = "qcs6490-cdsp"
-# SDK 6.7.0.0 ships no QEMU.  This one runs QuRT and Standalone OS programs.
-SDK_QEMU = Path("/opt/Hexagon_SDK/6.4.0.2/tools/Tools/QEMUHexagon/bin/"
-                "qemu-system-hexagon")
+# The QEMU in the SDK, which runs QuRT and Standalone OS programs.  SDK 6.7.0.0
+# ships none, so an older SDK's is the fallback.
+SDK_QEMU_PATH = "tools/Tools/QEMUHexagon/bin/qemu-system-hexagon"
+FALLBACK_SDK_QEMU = Path("/opt/Hexagon_SDK/6.4.0.2") / SDK_QEMU_PATH
 
-PLATFORMS = ("standalone", "qurt", "h2", "linux")
+PLATFORMS = ("standalone", "hlx", "qurt", "h2", "linux")
 TARGETS = ("sim", "qemu")
 
 # QEMU machines to try, in order: different QEMU builds name them differently.
 MACHINES = {
     "standalone": ("V73NA_1024", "V73NC_1"),
+    "hlx": ("V85NA_1", "V85QA_1"),
     "qurt": ("V73NA_1024", "V73NC_1"),
     "h2": (H2_MACHINE,),
     "linux": (H2_MACHINE,),
@@ -56,6 +58,13 @@ STANDALONE_CASES = {
     "bench_softmax_i8": 390, "bench_softmax_fp16": 490,
     "bench_softmax_fp32": 500,
     "bench_tanh_i8": 650, "bench_tanh_fp16": 1200, "bench_tanh_fp32": 740,
+}
+# HLX needs v85, which the SDK's QEMU does not have, so it uses the QEMU in
+# PATH.
+HLX_CASES = {
+    "bench_avgpool_hlx_i16": 10000, "bench_conv_hlx_i16": 2200,
+    "bench_matmul_hlx_i16": 2400, "bench_relu_hlx_i16": 12000,
+    "bench_softmax_hlx_i16": 5000, "bench_tanh_hlx_i16": 11000,
 }
 OS_CASES = {
     "os_thread": 500, "os_pingpong": 5000, "os_mutex": 2000,
@@ -87,6 +96,7 @@ def all_cases(scale):
 
     cases = [Case("standalone", name, scaled(n))
              for name, n in STANDALONE_CASES.items()]
+    cases += [Case("hlx", name, scaled(n)) for name, n in HLX_CASES.items()]
     for plat in ("qurt", "h2"):
         cases += [Case(plat, name, scaled(n)) for name, n in OS_CASES.items()]
     functional = ["qurt/qurt_functional", "h2/h2_functional",
@@ -109,12 +119,13 @@ class Setup:
         self.sim_args = shlex.split(args.sim_args)
         self.qemu_args = shlex.split(args.qemu_args)
         self.qemu = {}
+        sdk_qemu = next((q for q in (self.sdk / SDK_QEMU_PATH,
+                                     FALLBACK_SDK_QEMU) if q.exists()), None)
         for plat in PLATFORMS:
             chosen = (getattr(args, f"qemu_{plat}") or args.qemu or
                       os.environ.get("QEMU"))
-            if not chosen and plat in ("standalone", "qurt") and \
-                    SDK_QEMU.exists():
-                chosen = str(SDK_QEMU)
+            if not chosen and plat in ("standalone", "qurt") and sdk_qemu:
+                chosen = str(sdk_qemu)
             chosen = chosen or "qemu-system-hexagon"
             self.qemu[plat] = shutil.which(chosen) or chosen
         self.machine_override = dict(m.split("=", 1) for m in args.machine)
@@ -171,6 +182,8 @@ class Setup:
             sim = [str(self.sim), *self.sim_args, "--simulated_returnval"]
             if plat == "standalone":
                 return sim + ["-mv73", "--", files[0], *args]
+            if plat == "hlx":
+                return sim + ["-mv85na_1", "--", files[0], *args]
             if plat == "qurt":
                 qurt = self.sdk / "rtos/qurt/computev73"
                 cfg = self.cosim(workdir, "0xFC900000", 3, "0xFC910000")
@@ -192,7 +205,7 @@ class Setup:
 
         qemu = [self.qemu[plat], "-M", self.machine(plat), "-display", "none",
                 "-monitor", "none", "-serial", "stdio", *self.qemu_args]
-        if plat == "standalone":
+        if plat in ("standalone", "hlx"):
             return qemu + ["-kernel", files[0], "-append", " ".join(args)]
         if plat == "qurt":
             runelf = self.sdk / ("rtos/qurt/computev73/sdksim_bin/runelf.pbn")
@@ -378,8 +391,9 @@ def main():
     ap.add_argument("--sim-args", default="", metavar="ARGS",
                     help="extra hexagon-sim options, e.g. --sim-args=--timing")
     ap.add_argument("--qemu", help="qemu-system-hexagon for every platform "
-                    "(default: $QEMU, else the 6.4.0.2 SDK's for standalone "
-                    "and qurt and the one in PATH for h2 and linux)")
+                    "(default: $QEMU, else the SDK's, or the 6.4.0.2 "
+                    "SDK's, for standalone and qurt and the one in PATH for "
+                    "hlx, h2 and linux)")
     for plat in PLATFORMS:
         ap.add_argument(f"--qemu-{plat}", metavar="QEMU",
                         help=f"qemu-system-hexagon for {plat} only")

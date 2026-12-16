@@ -33,6 +33,7 @@ LINK = "#b8b8b8"
 
 PLATFORMS = [
     ("standalone", "Standalone OS"),
+    ("hlx", "Standalone OS, HLX (v85)"),
     ("qurt", "QuRT"),
     ("h2", "h2"),
     ("linux", "Linux"),

@@ -20,9 +20,28 @@ qemu_bench/scripts/bench.py --filter matmul --qemu ~/qemu/build/qemu-system-hexa
 | platform     | programs | how it boots |
 |--------------|----------|--------------|
 | `standalone` | the HVX and HMX compute kernels in `hvx/` and `hmx/` | Standalone OS with semihosting, v73 |
+| `hlx`        | the HLX compute kernels in `hlx/` | Standalone OS with semihosting, v85 |
 | `qurt`       | `os/os_*.c` and `qurt_tests/qurt_functional` | SDK `runelf.pbn`, v73 |
 | `h2`         | `os/os_*.c`, `h2_functional`, `h2_functional_nohmx` | h2 `booter` for `qcs6490-cdsp`, v68 |
 | `linux`      | `boot`: start Linux and power off.  `boot_test`: run a short pass of the `os_*` programs and one HVX kernel first | h2 `loadlinux` and a kernel for `qcs6490-cdsp`, v68 |
+
+The `hlx` programs do the graph operations of the `standalone` ones (avgpool,
+conv, matmul, relu, softmax, tanh) on the HLX unit that v85 added.  HLX is not
+HVX with different registers, so they are not ports of the HVX kernels:
+
+* It computes on 16-bit integers only (a vector is 1024 lanes of 2KB, with
+  32-bit accumulators in register pairs) and works on VTCM, so there is one
+  `i16` kernel per operation, not the `i8`, `fp16` and `fp32` of the HVX ones.
+* It cannot move data between lanes.  avgpool and conv get their neighbours
+  from copies of the image made once before the timed loop (an even and an odd
+  column plane, three planes each shifted one column), and softmax runs over
+  the rows of every column at once.
+* It has no exp, divide or table lookup big enough for either, so tanh and
+  softmax build `2^-y` from a polynomial and a shift, and divide by long
+  division (`hlx/hlx_math.h`).  A scalar twin of each step computes the
+  expected result, which must match bit for bit.
+* `qhl_hlx` has only elementwise functions (abs, add, ceil, floor, round,
+  sign), none of the operations above, so these are hand-written.
 
 The `os_*` programs are the same source on QuRT, h2 and Linux (`os/bos.h` maps
 them to each OS):
@@ -49,10 +68,11 @@ them to each OS):
 
 `--qemu PATH` (or `$QEMU`) selects one QEMU for everything, and
 `--qemu-<platform>` overrides it for one platform.  Without either,
-`standalone` and `qurt` use the SDK 6.4.0.2 QEMU if it is installed, and `h2`
-and `linux` use the one in `PATH`: they need the `qcs6490-cdsp` machine, which
-the SDK QEMU does not have.  The machine is picked from what `-M help` lists;
-`--machine <platform>=<name>` overrides it.  The JSON records the binary and
+`standalone` and `qurt` use the QEMU in `--sdk` if it has one.  SDK 6.7.0.0
+has none, so they use the SDK 6.4.0.2 one if it is installed.  `hlx`,
+`h2` and `linux` use the one in `PATH`: they need the `V85NA_1` and
+`qcs6490-cdsp` machines, which the SDK QEMU does not have.  The machine is
+picked from what `-M help` lists; `--machine <platform>=<name>` overrides it.  The JSON records the binary and
 version used for each result.
 
 ## Results
@@ -101,8 +121,8 @@ Linux kernel's name, which only Intel hosts have.
 
 * The time is that of the whole simulator process: start-up, loading, boot and
   the program.
-* A Standalone OS kernel computes a scalar reference once, runs the HVX or HMX
-  operation N times and checks the result.  N is chosen so that the one-time
+* A Standalone OS kernel computes a scalar reference once, runs the HVX, HMX
+  or HLX operation N times and checks the result.  N is chosen so that the one-time
   work is about 10% of the run at most.  At small N the ratio describes that
   scalar code instead: it is very different for fp16 matrix multiplication.
 * The `os_*` and Linux cases are shorter, and start-up or boot is a visible part
@@ -123,7 +143,8 @@ Linux kernel's name, which only Intel hosts have.
 
 ## linux-user builds of the compute kernels
 
-`scripts/build.sh` builds `hvx/` and `hmx/` for `hexagon-unknown-linux-musl`
+`scripts/build.sh` builds `hvx/` and `hmx/` (and, with `KERNELS=hlx`, `hlx/`
+for Standalone OS on v85) for `hexagon-unknown-linux-musl`
 into `output/` (CI packages these), and `scripts/run.sh` runs them under
 `qemu-hexagon`.  `TARGET=standalone scripts/build.sh` builds the Standalone OS
 versions used here.

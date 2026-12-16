@@ -5,7 +5,7 @@
 # See README.md.
 #
 #   make                        # build everything
-#   make standalone qurt        # build some platforms
+#   make standalone hlx qurt    # build some platforms
 #   make run                    # build everything and run it
 #   make run PLATFORMS="h2"     # build and run some platforms
 #   make run ARGS="--repeat 5"  # pass options to scripts/bench.py
@@ -16,7 +16,7 @@ SDK        ?= /opt/Hexagon_SDK/6.7.0.0
 TOOLS      ?= $(SDK)/tools/HEXAGON_Tools/21.0.04/Tools
 LINUX_SRC  ?= $(HOME)/src/linux
 HEXAGON_LINUX_TOOLCHAIN ?= /opt/clang+llvm-20.1.4-cross-hexagon-unknown-linux-musl/x86_64-linux-gnu/bin
-PLATFORMS  ?= standalone qurt h2 linux
+PLATFORMS  ?= standalone hlx qurt h2 linux
 
 BENCH      := $(CURDIR)
 ROOT       := $(abspath $(CURDIR)/..)
@@ -33,6 +33,12 @@ all: $(PLATFORMS)
 
 standalone:
 	OUT_DIR=$(BUILD)/standalone TARGET=standalone SDK=$(SDK) scripts/build.sh
+
+# --- Standalone OS on v85: the HLX benchmarks --------------------------------
+
+hlx:
+	OUT_DIR=$(BUILD)/hlx TARGET=standalone HEXAGON_ARCH=v85 KERNELS=hlx \
+	  SDK=$(SDK) scripts/build.sh
 
 # --- QuRT --------------------------------------------------------------------
 
@@ -99,4 +105,4 @@ plot:
 clean:
 	rm -rf $(BUILD) output
 
-.PHONY: all standalone qurt h2 linux run plot clean
+.PHONY: all standalone hlx qurt h2 linux run plot clean

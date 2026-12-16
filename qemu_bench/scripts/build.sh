@@ -10,6 +10,8 @@
 #   TARGET=linux       (default) HEXAGON_CLANG is the open source toolchain
 #   TARGET=standalone  Standalone OS, with hexagon-clang from the SDK
 #   OUT_DIR, HEXAGON_ARCH (default v73), SDK may also be set.
+#   KERNELS="hvx hmx" (default) or "hlx": which directories' benchmarks to
+#   build.  The HLX ones need TARGET=standalone and HEXAGON_ARCH=v85 or later.
 #
 # qhl_hvx sources are compiled directly into each hvx/bench_* binary that
 # calls into qhblas_hvx/qhmath_hvx/qhdsp_hvx (from source, not the SDK's
@@ -43,12 +45,15 @@ esac
 SDK="${HEXAGON_QHL_HVX_DIR:-$SDK_ROOT/libs/qhl_hvx}"
 QHCOMPLEX_INC="${HEXAGON_QHCOMPLEX_INC:-$SDK_ROOT/libs/qhl/inc/qhcomplex}"
 
+KERNELS="${KERNELS:-hvx hmx}"
 COMMON_FLAGS=("${TARGET_FLAGS[@]}" "-m$ARCH" -mhvx -mhvx-length=128B -O2)
+HLX_FLAGS=("${TARGET_FLAGS[@]}" "-m$ARCH" -mhlx -O2)
 HVX_INC=(-I "$BENCH_DIR/common" -I "$BENCH_DIR/hvx"
          -I "$SDK/inc/qhblas_hvx" -I "$SDK/inc/qhmath_hvx"
          -I "$SDK/inc/qhdsp_hvx" -I "$SDK/inc/qhdsp_hvx/image_processing"
          -I "$SDK/inc/internal" -I "$QHCOMPLEX_INC")
 HMX_INC=(-I "$BENCH_DIR/common" -I "$BENCH_DIR/hmx")
+HLX_INC=(-I "$BENCH_DIR/common" -I "$BENCH_DIR/hlx")
 
 mkdir -p "$OUT_DIR"
 
@@ -100,12 +105,22 @@ build_hmx() {
     fi
 }
 
-for src in "$BENCH_DIR"/hvx/bench_*.c; do
-    build_hvx "$src"
-done
+build_hlx() {
+    local src="$1"
+    local name
+    name="$(basename "$src" .c)"
+    echo "building $name"
+    if ! "$CLANG" "${HLX_FLAGS[@]}" "${HLX_INC[@]}" "$src" \
+            -o "$OUT_DIR/$name"; then
+        echo "FAILED: $name" >&2
+        fail=1
+    fi
+}
 
-for src in "$BENCH_DIR"/hmx/bench_*.c; do
-    build_hmx "$src"
+for kind in $KERNELS; do
+    for src in "$BENCH_DIR/$kind"/bench_*.c; do
+        "build_$kind" "$src"
+    done
 done
 
 if [[ "$fail" -ne 0 ]]; then
